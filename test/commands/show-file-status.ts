@@ -20,6 +20,8 @@ import {fileURLToPath} from 'url';
 import {expect} from 'chai';
 import {afterEach, beforeEach, describe, it} from 'mocha';
 import mockfs from 'mock-fs';
+import sinon from 'sinon';
+import {Files} from '../../src/core/files.js';
 import {useChaiExtensions} from '../helpers.js';
 import {mockOAuthRefreshRequest, resetMocks, setupMocks} from '../mocks.js';
 import {runCommand} from './utils.js';
@@ -51,14 +53,13 @@ describe('Show file status command', function () {
       });
     });
 
-    it('should show the file status as json', async function () {
+    it('should collect tracked files once for both lists in JSON status', async function () {
+      const collect = sinon.spy(Files.prototype, 'collectLocalFiles');
       const out = await runCommand(['show-file-status', '--json']);
       const json = JSON.parse(out.stdout);
-      expect(json.filesToPush).to.be.an('array');
-      expect(json.filesToPush.length).to.equal(2);
-      expect(json.untrackedFiles).to.be.an('array');
-      expect(json.untrackedFiles.length).to.equal(1);
-      expect(json.untrackedFiles[0]).to.equal('.clasp.json');
+      expect(json.filesToPush).to.have.members(['appsscript.json', 'Code.js']);
+      expect(json.untrackedFiles).to.deep.equal(['.clasp.json']);
+      sinon.assert.calledOnce(collect);
     });
   });
 });

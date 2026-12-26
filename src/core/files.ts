@@ -501,10 +501,11 @@ export class Files {
    * Identifies files present in the local content directory that are not tracked
    * by the Apps Script project (i.e., not in `.claspignore` or `appsscript.json`'s `filePushOrder`
    * and not matching supported file extensions).
+   * @param collectedFiles Files already collected for this status check, including an empty result.
    * @returns {Promise<string[]>} A promise that resolves to an array of untracked file paths,
    * collapsed to their common parent directories where applicable.
    */
-  async getUntrackedFiles(): Promise<string[]> {
+  async getUntrackedFiles(collectedFiles: readonly ProjectFile[] | undefined = undefined): Promise<string[]> {
     debug('Collecting untracked files');
     assertScriptConfigured(this.options);
 
@@ -513,7 +514,7 @@ export class Files {
     const dirsWithIncludedFiles = new Set();
     const trackedFiles = new Set();
     const untrackedFiles = new Set<string>();
-    const {files: projectFiles} = await this.collectLocalFiles();
+    const projectFiles = collectedFiles ?? (await this.collectLocalFiles()).files;
     for (const file of projectFiles) {
       debug('Found tracked file %s', file.localPath);
       trackedFiles.add(file.localPath);

@@ -14,3 +14,7 @@ coverage
 node_modules
 tmp
 .clasprc.json
+
+AGENTS.md
+.Codex/
+settings.local.json
