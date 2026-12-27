@@ -1,22 +1,18 @@
-name: Check portable Biome installs
+name: Compare isolated CLI checks
 on:
   push:
-    branches:
-      - experiment/clasp-biome-lock
+    branches: [experiment/clasp-biome-lock]
 permissions:
   contents: read
 jobs:
-  install:
+  checks:
     if: github.repository == 'aksbhaskar/clasp'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { node: 20, os: ubuntu-latest }
-          - { node: 20, os: windows-latest }
-          - { node: 22, os: ubuntu-latest }
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 18
     env:
       npm_config_ignore_scripts: 'true'
       npm_config_audit: 'false'
@@ -29,66 +25,65 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 20
           package-manager-cache: false
-      - name: Compare clean installs and check compiler, binary and package
+      - name: Verify all three source revisions
         shell: bash
         run: |
           set -euo pipefail
-          before=663c13a959a8af7f0d0663a8bf1484ede331553f
+          base=663c13a959a8af7f0d0663a8bf1484ede331553f
+          status=9b2a140cb6c7b6f8e3b3599478692f4164827d03
+          version=d9f0ae40c3cac27c9e1f702ded70e9fb53e8c46a
+          git fetch --no-tags --depth=2 https://github.com/aksbhaskar/clasp.git "$status" "$version"
           test "$(git rev-parse HEAD:package-lock.json)" = 59357e7a2aba325a1efb0478b478c499f82ef44e
-          git diff --exit-code "$before" HEAD -- . ':!package-lock.json' ':!.gitignore' ':!.github/workflows/clasp-lock.yml'
+          for rev in "$status" "$version"; do
+            test "$(git rev-parse "$rev^")" = "$base"
+            git diff --exit-code "$base" "$rev" -- . ':!src' ':!test' ':!.gitignore'
+          done
+          git diff --exit-code "$base" HEAD -- . ':!package-lock.json' ':!.gitignore' ':!.github/workflows/clasp-lock.yml'
           node --version
           npm --version
-          mkdir prior
-          git archive "$before" package.json package-lock.json .npmrc | tar -xf - -C prior
-          (
-            cd prior
-            start=$SECONDS
-            if npm ci --ignore-scripts >../prior-install.txt 2>&1; then
-              echo "Original install passed after $((SECONDS - start)) s"
-              if node node_modules/@biomejs/biome/bin/biome --version; then
-                echo "Original CLI available"
-              else
-                echo "Original CLI unavailable"
-              fi
-            else
-              echo "Original install failed after $((SECONDS - start)) s"
-              grep -Fq EUSAGE ../prior-install.txt
-              grep -F 'Missing: @biomejs/cli-' ../prior-install.txt
-            fi
-          )
-          start=$SECONDS
           npm ci --ignore-scripts
-          echo "Changed install passed after $((SECONDS - start)) s"
           git diff --exit-code -- package-lock.json
-          node node_modules/@biomejs/biome/bin/biome --version
-          node node_modules/@biomejs/biome/bin/biome check src test
-          node node_modules/ts-patch/bin/tspc.js
-          test -f build/src/index.js
-          if [ "${{ matrix.node }}" = 20 ]; then
-            npm install --ignore-scripts --force --loglevel=error
-            node <<'NODE'
-          const assert = require('node:assert/strict')
-          const { packages } = require('./package-lock.json')
-          const deps = packages['node_modules/@biomejs/biome'].optionalDependencies
-          assert.equal(Object.keys(deps).length, 8)
-          for (const [p, version] of Object.entries(deps)) {
-            const entry = packages['node_modules/' + p]
-            assert.equal(entry.version, version)
-            assert.equal(entry.optional, true)
+      - name: Compile and test each revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=663c13a959a8af7f0d0663a8bf1484ede331553f
+          status=9b2a140cb6c7b6f8e3b3599478692f4164827d03
+          version=d9f0ae40c3cac27c9e1f702ded70e9fb53e8c46a
+          for name in base status version; do
+            rev="${!name}"
+            echo "Testing $name at $rev"
+            git restore --source="$rev" --staged --worktree -- src test
+            git diff --exit-code "$rev" -- src test
+            node node_modules/@biomejs/biome/bin/biome check src test
+            node node_modules/ts-patch/bin/tspc.js --outDir "build-$name"
+            node --import ./ts-node.register.js node_modules/mocha/bin/_mocha --no-config --timeout 20000 --require source-map-support/register.js --extension ts test/commands/program.ts test/commands/show-file-status.ts test/core/files.ts
+          done
+      - name: Compare version launches
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { spawnSync } from 'node:child_process'
+          import { strict as assert } from 'node:assert'
+          import { readFileSync } from 'node:fs'
+          const version = JSON.parse(readFileSync('package.json','utf8')).version
+          for (const flag of ['--version','-v','--help']) {
+            for (let i=0; i<8; ++i) {
+              const times = {}
+              let control
+              for (const name of i%2 ? ['version','base'] : ['base','version']) {
+                const start = performance.now()
+                const p = spawnSync(process.execPath,['build-'+name+'/src/index.js',flag], {encoding:'utf8',timeout:45000})
+                times[name] = +(performance.now()-start).toFixed(3)
+                assert.equal(p.status,0)
+                if (flag!=='--help') assert.equal(p.stdout.trim(), version)
+                const output = [p.stdout,p.stderr]
+                if (control) assert.deepEqual(output,control)
+                else control=output
+              }
+              console.log('Launch '+JSON.stringify({flag,round:i+1,...times}))
+            }
           }
-          console.log('All eight platform records remain after forced install')
           NODE
-            node node_modules/@biomejs/biome/bin/biome --version
-            git diff --stat -- package-lock.json
-          else
-            mkdir packed
-            npm pack --offline --ignore-scripts --pack-destination packed >/dev/null
-            tar -tzf packed/google-clasp-3.5.0.tgz >entries.txt
-            grep -Fxq package/build/src/index.js entries.txt
-            if grep -Eq '(^|/)(gha-creds-[^/]*\.json|\.npmrc|manifest\.json)$' entries.txt; then
-              exit 1
-            fi
-            echo "Package contents verified"
-          fi
