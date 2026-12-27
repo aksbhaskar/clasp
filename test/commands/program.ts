@@ -15,19 +15,45 @@
 // This file contains tests for the main program setup, ensuring all commands
 // are correctly registered.
 
+import {readFileSync} from 'fs';
 import os from 'os';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {expect} from 'chai';
+import {CommanderError} from 'commander';
 import {afterEach, beforeEach, describe, it} from 'mocha';
 import mockfs from 'mock-fs';
 
-import {makeProgram} from '../../src/commands/program.js';
+import {getVersion, makeProgram} from '../../src/commands/program.js';
+import {versionOnly} from '../../src/commands/version.js';
 import {mockOAuthRefreshRequest, resetMocks, setupMocks} from '../mocks.js';
 import {runCommand} from './utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+describe('Version requests', () => {
+  it('prints the installed version for either flag without registering subcommands', () => {
+    const expected = JSON.parse(readFileSync('package.json', 'utf8')).version;
+    expect(getVersion()).to.equal(expected);
+    for (const flag of ['-v', '--version']) {
+      const program = versionOnly([flag])!;
+      let output = '';
+      program.configureOutput({writeOut: text => (output += text)});
+      expect(program.commands).to.be.empty;
+      expect(() => program.parse([flag], {from: 'user'}))
+        .to.throw(CommanderError)
+        .with.property('code', 'commander.version');
+      expect(output).to.equal(`${expected}\n`);
+    }
+  });
+
+  it('leaves other arguments and option combinations to the full parser', () => {
+    for (const args of [[], ['-V'], ['--version=value'], ['--', '-v'], ['status', '--version'], ['-v', '--help']]) {
+      expect(versionOnly(args)).to.be.undefined;
+    }
+  });
+});
 
 describe('Consistency between imported and registered commands', () => {
   const expectedCommands = [

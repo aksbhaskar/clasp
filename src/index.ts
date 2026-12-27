@@ -26,7 +26,7 @@ import Debug from 'debug';
 import loudRejection from 'loud-rejection';
 
 import {CommanderError} from 'commander';
-import {makeProgram} from './commands/program.js';
+import {versionOnly} from './commands/version.js';
 
 const debug = Debug('clasp:cli');
 
@@ -36,7 +36,8 @@ process.removeAllListeners('warning');
 // Ensure any unhandled exception won't go unnoticed
 loudRejection();
 
-const program = makeProgram();
+const version = process.env.DEBUG ? undefined : versionOnly(process.argv.slice(2));
+const program = version ?? (await import('./commands/program.js')).makeProgram();
 
 try {
   debug('Running clasp with args: %s', process.argv.join(' '));
