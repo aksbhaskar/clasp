@@ -49,24 +49,13 @@ import {command as mcpCommand} from './start-mcp.js';
 import {command as tailLogsCommand} from './tail-logs.js';
 import {command as updateDeploymentCommand} from './update-deployment.js';
 
-import {dirname} from 'path';
-import {fileURLToPath} from 'url';
-import {readPackageUpSync} from 'read-package-up';
 import {initAuth} from '../auth/auth.js';
 import {getOAuthClientType} from '../auth/oauth_client.js';
 import {initClaspInstance} from '../core/clasp.js';
 import {intl} from '../intl.js';
+import {makeRootCommand} from './version.js';
 
-/**
- * Retrieves the version of the clasp CLI from its package.json.
- * @returns {string} The version string, or 'unknown' if it cannot be determined.
- */
-export function getVersion() {
-  const __dirname = dirname(fileURLToPath(import.meta.url));
-  const manifest = readPackageUpSync({cwd: __dirname});
-  const version = manifest ? manifest.packageJson.version : 'unknown';
-  return version;
-}
+export {getVersion} from './version.js';
 
 /**
  * Creates and configures the main Commander program for the clasp CLI.
@@ -77,18 +66,7 @@ export function getVersion() {
  * @returns {Command} The configured Commander program instance.
  */
 export function makeProgram(exitOverride?: (err: CommanderError) => void) {
-  const version = getVersion();
-
-  const program = new Command();
-
-  program.exitOverride(exitOverride);
-
-  program.storeOptionsAsProperties(false);
-
-  /**
-   * Displays clasp version
-   */
-  program.version(version, '-v, --version', 'output the current version');
+  const program = makeRootCommand(exitOverride);
   program.name(PROJECT_NAME).usage('<command> [options]').description(`${PROJECT_NAME} - The Apps Script CLI`);
 
   // This hook runs before any command's action handler.
