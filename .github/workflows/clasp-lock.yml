@@ -1,0 +1,94 @@
+name: Check portable Biome installs
+on:
+  push:
+    branches:
+      - experiment/clasp-biome-lock
+permissions:
+  contents: read
+jobs:
+  install:
+    if: github.repository == 'aksbhaskar/clasp'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { node: 20, os: ubuntu-latest }
+          - { node: 20, os: windows-latest }
+          - { node: 22, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      npm_config_ignore_scripts: 'true'
+      npm_config_audit: 'false'
+      npm_config_fund: 'false'
+      npm_config_update_notifier: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Compare clean installs and check compiler, binary and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          before=663c13a959a8af7f0d0663a8bf1484ede331553f
+          test "$(git rev-parse HEAD:package-lock.json)" = 59357e7a2aba325a1efb0478b478c499f82ef44e
+          git diff --exit-code "$before" HEAD -- . ':!package-lock.json' ':!.gitignore' ':!.github/workflows/clasp-lock.yml'
+          node --version
+          npm --version
+          mkdir prior
+          git archive "$before" package.json package-lock.json .npmrc | tar -xf - -C prior
+          (
+            cd prior
+            start=$SECONDS
+            if npm ci --ignore-scripts >../prior-install.txt 2>&1; then
+              echo "Original install passed after $((SECONDS - start)) s"
+              if node node_modules/@biomejs/biome/bin/biome --version; then
+                echo "Original CLI available"
+              else
+                echo "Original CLI unavailable"
+              fi
+            else
+              echo "Original install failed after $((SECONDS - start)) s"
+              grep -Fq EUSAGE ../prior-install.txt
+              grep -F 'Missing: @biomejs/cli-' ../prior-install.txt
+            fi
+          )
+          start=$SECONDS
+          npm ci --ignore-scripts
+          echo "Changed install passed after $((SECONDS - start)) s"
+          git diff --exit-code -- package-lock.json
+          node node_modules/@biomejs/biome/bin/biome --version
+          node node_modules/@biomejs/biome/bin/biome check src test
+          node node_modules/ts-patch/bin/tspc.js
+          test -f build/src/index.js
+          if [ "${{ matrix.node }}" = 20 ]; then
+            npm install --ignore-scripts --force --loglevel=error
+            node <<'NODE'
+          const assert = require('node:assert/strict')
+          const { packages } = require('./package-lock.json')
+          const deps = packages['node_modules/@biomejs/biome'].optionalDependencies
+          assert.equal(Object.keys(deps).length, 8)
+          for (const [p, version] of Object.entries(deps)) {
+            const entry = packages['node_modules/' + p]
+            assert.equal(entry.version, version)
+            assert.equal(entry.optional, true)
+          }
+          console.log('All eight platform records remain after forced install')
+          NODE
+            node node_modules/@biomejs/biome/bin/biome --version
+            git diff --stat -- package-lock.json
+          else
+            mkdir packed
+            npm pack --offline --ignore-scripts --pack-destination packed >/dev/null
+            tar -tzf packed/google-clasp-3.5.0.tgz >entries.txt
+            grep -Fxq package/build/src/index.js entries.txt
+            if grep -Eq '(^|/)(gha-creds-[^/]*\.json|\.npmrc|manifest\.json)$' entries.txt; then
+              exit 1
+            fi
+            echo "Package contents verified"
+          fi
